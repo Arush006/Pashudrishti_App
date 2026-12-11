@@ -529,6 +529,120 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No recent activities'**
   String get noRecentActivities;
+
+  /// No description provided for @clinicalDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Clinical Details'**
+  String get clinicalDetails;
+
+  /// No description provided for @animalType.
+  ///
+  /// In en, this message translates to:
+  /// **'Animal Type'**
+  String get animalType;
+
+  /// No description provided for @location.
+  ///
+  /// In en, this message translates to:
+  /// **'Location'**
+  String get location;
+
+  /// No description provided for @fever.
+  ///
+  /// In en, this message translates to:
+  /// **'Fever'**
+  String get fever;
+
+  /// No description provided for @appetite.
+  ///
+  /// In en, this message translates to:
+  /// **'Appetite'**
+  String get appetite;
+
+  /// No description provided for @lesions.
+  ///
+  /// In en, this message translates to:
+  /// **'Lesions'**
+  String get lesions;
+
+  /// No description provided for @additionalNotes.
+  ///
+  /// In en, this message translates to:
+  /// **'Additional symptoms or notes'**
+  String get additionalNotes;
+
+  /// No description provided for @attachPhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Attach Animal Photo'**
+  String get attachPhoto;
+
+  /// No description provided for @analyzeAndSubmit.
+  ///
+  /// In en, this message translates to:
+  /// **'Analyze & Submit Case'**
+  String get analyzeAndSubmit;
+
+  /// No description provided for @updateSymptomsReanalyze.
+  ///
+  /// In en, this message translates to:
+  /// **'Update Symptoms & Re-analyze'**
+  String get updateSymptomsReanalyze;
+
+  /// No description provided for @newAnimalCase.
+  ///
+  /// In en, this message translates to:
+  /// **'New Animal'**
+  String get newAnimalCase;
+
+  /// No description provided for @updatingExistingCase.
+  ///
+  /// In en, this message translates to:
+  /// **'Active case (Same animal) — update symptoms above or chat below'**
+  String get updatingExistingCase;
+
+  /// No description provided for @aiFollowUpChat.
+  ///
+  /// In en, this message translates to:
+  /// **'AI Follow-up Chat'**
+  String get aiFollowUpChat;
+
+  /// No description provided for @aiChatSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask about care, spread, medicine safety, or new symptoms'**
+  String get aiChatSubtitle;
+
+  /// No description provided for @askAiAboutDiagnosis.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask AI about this disease...'**
+  String get askAiAboutDiagnosis;
+
+  /// No description provided for @diagnosisReadyMsg.
+  ///
+  /// In en, this message translates to:
+  /// **'AI diagnosis ready. Chat with AI below for follow-up questions!'**
+  String get diagnosisReadyMsg;
+
+  /// No description provided for @caseUpdatedMsg.
+  ///
+  /// In en, this message translates to:
+  /// **'Same animal case updated and AI diagnosis refreshed!'**
+  String get caseUpdatedMsg;
+
+  /// No description provided for @updateSymptomsBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Update Symptoms'**
+  String get updateSymptomsBtn;
+
+  /// No description provided for @differentAnimalBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Different Animal'**
+  String get differentAnimalBtn;
 }
 
 class _AppLocalizationsDelegate

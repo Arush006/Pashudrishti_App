@@ -224,4 +224,65 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noRecentActivities => 'No recent activities';
+
+  @override
+  String get clinicalDetails => 'Clinical Details';
+
+  @override
+  String get animalType => 'Animal Type';
+
+  @override
+  String get location => 'Location';
+
+  @override
+  String get fever => 'Fever';
+
+  @override
+  String get appetite => 'Appetite';
+
+  @override
+  String get lesions => 'Lesions';
+
+  @override
+  String get additionalNotes => 'Additional symptoms or notes';
+
+  @override
+  String get attachPhoto => 'Attach Animal Photo';
+
+  @override
+  String get analyzeAndSubmit => 'Analyze & Submit Case';
+
+  @override
+  String get updateSymptomsReanalyze => 'Update Symptoms & Re-analyze';
+
+  @override
+  String get newAnimalCase => 'New Animal';
+
+  @override
+  String get updatingExistingCase =>
+      'Active case (Same animal) — update symptoms above or chat below';
+
+  @override
+  String get aiFollowUpChat => 'AI Follow-up Chat';
+
+  @override
+  String get aiChatSubtitle =>
+      'Ask about care, spread, medicine safety, or new symptoms';
+
+  @override
+  String get askAiAboutDiagnosis => 'Ask AI about this disease...';
+
+  @override
+  String get diagnosisReadyMsg =>
+      'AI diagnosis ready. Chat with AI below for follow-up questions!';
+
+  @override
+  String get caseUpdatedMsg =>
+      'Same animal case updated and AI diagnosis refreshed!';
+
+  @override
+  String get updateSymptomsBtn => 'Update Symptoms';
+
+  @override
+  String get differentAnimalBtn => 'Different Animal';
 }

@@ -1,14 +1,14 @@
-import '../../../l10n/app_localizations.dart';
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
-import '../../../shared/widgets/main_background.dart';
-import '../../../shared/widgets/glass_container.dart';
 import '../../../core/providers/user_provider.dart';
-import '../../../core/services/api_service.dart';
+import '../../../l10n/app_localizations.dart';
+import '../../../shared/widgets/main_background.dart';
+import 'widgets/ai_chat_section.dart';
+import 'widgets/ai_diagnosis_card.dart';
+import 'widgets/clinical_form_fields.dart';
+import 'widgets/submit_case_helper.dart';
 
 class SubmitCaseScreen extends ConsumerStatefulWidget {
   const SubmitCaseScreen({super.key});
@@ -18,8 +18,11 @@ class SubmitCaseScreen extends ConsumerStatefulWidget {
 }
 
 class _SubmitCaseScreenState extends ConsumerState<SubmitCaseScreen> {
+  final _scrollController = ScrollController();
   final _locationController = TextEditingController();
   final _notesController = TextEditingController();
+  final _chatController = TextEditingController();
+  final _notesFocusNode = FocusNode();
 
   String _animalType = 'Cattle';
   String _fever = 'Medium';
@@ -28,451 +31,131 @@ class _SubmitCaseScreenState extends ConsumerState<SubmitCaseScreen> {
   XFile? _selectedImage;
   Uint8List? _selectedImageBytes;
   bool _isLoading = false;
+  bool _isChatSending = false;
+  int? _activeCaseId;
   Map<String, dynamic>? _aiResult;
+  final List<AiChatMessage> _chatMessages = [];
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _locationController.dispose();
     _notesController.dispose();
+    _chatController.dispose();
+    _notesFocusNode.dispose();
     super.dispose();
   }
 
-  Map<String, dynamic> _buildAiResult() {
-    final diseaseName = _lesions.toLowerCase().contains('eye') || _lesions.toLowerCase().contains('eyes')
-        ? 'Pink eye'
-        : _lesions.toLowerCase().contains('mouth')
-            ? 'Foot and Mouth Disease'
-            : 'Mastitis';
+  void _resetForNewAnimal() {
+    _locationController.clear();
+    _notesController.clear();
+    _chatController.clear();
+    setState(() {
+      _animalType = 'Cattle';
+      _fever = 'Medium';
+      _appetite = 'Normal';
+      _lesions = 'None';
+      _selectedImage = null;
+      _selectedImageBytes = null;
+      _activeCaseId = null;
+      _aiResult = null;
+      _chatMessages.clear();
+    });
+    _scrollController.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
 
-    final confidence = 100;
-    final symptoms = [
-      {'label': 'Fever', 'value': _fever},
-      {'label': 'Appetite', 'value': _appetite},
-      {'label': 'Lesions', 'value': _lesions},
-    ];
-
-    final recommendations = [
-      'Keep the animal under observation',
-      'Provide clean food and water',
-      'Contact a veterinarian immediately if symptoms worsen',
-    ];
-
-    final treatment = 'Start specific treatment only after the disease is confirmed by a veterinarian.';
-
-    return {
-      'diseaseName': diseaseName,
-      'confidence': confidence,
-      'category': 'AI image based disease screening',
-      'severity': 'Medium',
-      'symptoms': symptoms,
-      'keyDiagnosis': [
-        'Possible disease based on the image and reported symptoms.',
-        'A veterinary examination is required for confirmation.',
-      ],
-      'internalSigns': [
-        'Inflammation or lesions may be present in the affected area.',
-        'The animal may appear less active or restless.',
-      ],
-      'precautions': [
-        'Keep the animal isolated from other animals.',
-        'Check visible wounds or skin changes in the image.',
-      ],
-      'recommendations': recommendations,
-      'treatment': treatment,
-    };
+  void _focusSymptomUpdate() {
+    _scrollController.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+    _notesFocusNode.requestFocus();
   }
 
   Future<void> _pickImage(ImageSource source) async {
-    try {
-      final picker = ImagePicker();
-      final pickedFile = await picker.pickImage(source: source, imageQuality: 85);
-      if (!mounted || pickedFile == null) return;
-
-      Uint8List? imageBytes;
-      if (kIsWeb) {
-        imageBytes = await pickedFile.readAsBytes();
-      }
-
-      setState(() {
-        _selectedImage = pickedFile;
-        _selectedImageBytes = imageBytes;
-      });
-
-      if (!mounted) return;
-      if (Navigator.of(context).canPop()) {
-        Navigator.of(context).pop();
-      }
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Unable to access image: $error')),
-      );
-    }
-  }
-
-  void _showImagePicker() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) => GlassContainer(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.camera_alt, color: Color(0xFF2563EB)),
-              title: const Text('Take Photo', style: TextStyle(color: Colors.black87)),
-              onTap: () => _pickImage(ImageSource.camera),
-            ),
-            ListTile(
-              leading: const Icon(Icons.image, color: Color(0xFF2563EB)),
-              title: const Text('Choose from Gallery', style: TextStyle(color: Colors.black87)),
-              onTap: () => _pickImage(ImageSource.gallery),
-            ),
-            const SizedBox(height: 24),
-          ],
-        ),
-      ),
+    final picked = await SubmitCaseHelper.pickImage(
+      context,
+      source,
+      onError: (msg) => _showSnack(msg, Colors.redAccent),
     );
+    if (!mounted || picked == null) return;
+    setState(() {
+      _selectedImage = picked.file;
+      _selectedImageBytes = picked.bytes;
+    });
   }
 
-  void _submit() async {
+  void _showSnack(String message, Color color) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), backgroundColor: color));
+  }
+
+  Future<void> _submitOrUpdateCase() async {
+    final l10n = AppLocalizations.of(context)!;
     final token = ref.read(userProvider).token;
     if (token.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please login first'), backgroundColor: Colors.redAccent),
-      );
+      _showSnack('Please login first', Colors.redAccent);
       return;
     }
-
+    final locationText = _locationController.text.trim();
+    if (locationText.isEmpty) {
+      _showSnack('Please enter animal location', Colors.orange);
+      return;
+    }
+    final isUpdate = _activeCaseId != null;
+    final lang = Localizations.localeOf(context).languageCode;
     setState(() => _isLoading = true);
 
     try {
-      String imageUrl = '';
-      if (_selectedImage != null) {
-        if (kIsWeb && _selectedImageBytes != null) {
-          final base64Image = _selectedImageBytes!.toString();
-          imageUrl = base64Image.length > 180 ? 'web-image-selected' : base64Image;
-        } else {
-          imageUrl = _selectedImage!.path;
-        }
-      }
-
-      Map<String, dynamic> aiAnalysis = {'disease_name': 'Pending Review'};
-      if (_selectedImageBytes != null) {
-        aiAnalysis = await ApiService.analyzeImage(token, _selectedImageBytes!, _selectedImage!.name);
-      } else if (!kIsWeb && _selectedImage != null) {
-        final bytes = await File(_selectedImage!.path).readAsBytes();
-        aiAnalysis = await ApiService.analyzeImage(token, bytes, _selectedImage!.name);
-      }
-
-      final payload = {
-        'animalType': _animalType,
-        'breed': '',
-        'age': '0',
-        'weight': '0',
-        'location': _locationController.text.trim(),
-        'fever': _fever,
-        'appetite': _appetite,
-        'lesions': _lesions,
-        'notes': _notesController.text.trim(),
-        'imageUrl': imageUrl,
-        'aiAnalysis': aiAnalysis,
-      };
-
-      await ApiService.submitCase(token, payload);
-
+      final res = await SubmitCaseHelper.submitOrUpdate(
+        token: token, activeCaseId: _activeCaseId, animalType: _animalType,
+        location: locationText, fever: _fever, appetite: _appetite, lesions: _lesions,
+        notes: _notesController.text.trim(), language: lang,
+        selectedImage: _selectedImage, selectedImageBytes: _selectedImageBytes,
+      );
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        if (aiAnalysis['success'] == true) {
-          _aiResult = {
-            'diseaseName': aiAnalysis['disease'] ?? 'Unknown',
-            'confidence': aiAnalysis['confidence'] ?? 0,
-            'category': 'AI image based disease screening',
-            'severity': 'Medium',
-            'symptoms': [
-              {'label': 'Fever', 'value': _fever},
-              {'label': 'Appetite', 'value': _appetite},
-              {'label': 'Lesions', 'value': _lesions},
-            ],
-            'keyDiagnosis': [
-              aiAnalysis['analysis'] ?? 'Possible disease based on image.',
-              'A veterinary examination is required for confirmation.',
-            ],
-            'internalSigns': ['Inflammation or lesions may be present in the affected area.'],
-            'precautions': ['Keep the animal isolated from other animals.'],
-            'recommendations': [
-              'Keep the animal under observation',
-              'Provide clean food and water',
-              'Contact a veterinarian immediately if symptoms worsen',
-            ],
-            'treatment': 'Consult a vet.',
-          };
-        } else {
-           _aiResult = _buildAiResult();
+        _activeCaseId = res.caseId;
+        _aiResult = res.result;
+        if (isUpdate) {
+          _chatMessages.add(AiChatMessage(
+            isUser: false,
+            text: lang == 'hi'
+                ? 'नए लक्षणों के साथ जांच अपडेट हो गई है: ${res.result['diseaseName']} (${res.result['confidence']}%).'
+                : 'Case #${res.caseId} updated with new symptoms: ${res.result['diseaseName']} (${res.result['confidence']}%).',
+          ));
         }
       });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('AI diagnosis ready on screen'), backgroundColor: Colors.green),
-      );
+      _showSnack(isUpdate ? l10n.caseUpdatedMsg : l10n.diagnosisReadyMsg, Colors.green);
     } catch (error) {
       if (!mounted) return;
       setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString().replaceFirst('Exception: ', '')), backgroundColor: Colors.redAccent),
-      );
+      _showSnack(error.toString().replaceFirst('Exception: ', ''), Colors.redAccent);
     }
   }
 
-  Widget _buildDropdown(
-    String value,
-    List<String> items,
-    ValueChanged<String?> onChanged, {
-    String? label,
-  }) {
-    final content = Container(
-      height: 54,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.38),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: value,
-          isExpanded: true,
-          isDense: true,
-          dropdownColor: Colors.white.withValues(alpha: 0.98),
-          icon: const Icon(Icons.keyboard_arrow_down, color: Colors.black54, size: 18),
-          style: const TextStyle(color: Colors.black87, fontSize: 15, fontWeight: FontWeight.w500),
-          items: items.map((item) => DropdownMenuItem(value: item, child: Text(item))).toList(),
-          onChanged: onChanged,
-        ),
-      ),
-    );
-
-    if (label == null) return content;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black87)),
-        const SizedBox(height: 8),
-        content,
-      ],
-    );
-  }
-
-  Widget _buildGlassTextField({
-    required TextEditingController controller,
-    required String labelText,
-    TextInputType? keyboardType,
-    int maxLines = 1,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.38),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
-      ),
-      child: TextField(
-        controller: controller,
-        keyboardType: keyboardType,
-        maxLines: maxLines,
-        style: const TextStyle(color: Colors.black87, fontSize: 15),
-        decoration: InputDecoration(
-          labelText: labelText,
-          alignLabelWithHint: maxLines > 1,
-          labelStyle: const TextStyle(color: Colors.black54, fontSize: 14),
-          border: InputBorder.none,
-          enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none,
-          filled: false,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAiResultCard() {
-    final result = _aiResult ?? _buildAiResult();
-    final diseaseName = result['diseaseName'] as String;
-    
-    final rawConfidence = result['confidence'];
-    final confidenceNum = rawConfidence is num ? rawConfidence : 0;
-    final confidenceStr = confidenceNum.toStringAsFixed(1);
-    final confidenceDouble = confidenceNum.toDouble();
-
-    final symptoms = result['symptoms'] as List<dynamic>;
-    final keyDiagnosis = result['keyDiagnosis'] as List<dynamic>;
-    final internalSigns = result['internalSigns'] as List<dynamic>;
-    final precautions = result['precautions'] as List<dynamic>;
-    final recommendations = result['recommendations'] as List<dynamic>;
-
-    return Container(
-      margin: const EdgeInsets.only(top: 20, bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.8),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.grey.withValues(alpha: 0.25)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.monitor_heart, color: Color(0xFF2563EB), size: 18),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  diseaseName,
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.grey.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Text('Medium', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.black87)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              const Text('Confidence Score', style: TextStyle(fontWeight: FontWeight.w600, color: Colors.black87)),
-              const Spacer(),
-              Text('$confidenceStr%', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.black87)),
-            ],
-          ),
-          const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              minHeight: 8,
-              value: confidenceDouble / 100,
-              backgroundColor: Colors.grey.withValues(alpha: 0.2),
-              color: const Color(0xFF2563EB),
-            ),
-          ),
-          const SizedBox(height: 14),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: Colors.grey.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Text(
-              'DIAGNOSIS CATEGORY',
-              style: TextStyle(fontSize: 11, color: Colors.black54, letterSpacing: 0.4),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            result['category'] as String,
-            style: const TextStyle(fontSize: 13, color: Colors.black87),
-          ),
-          const SizedBox(height: 18),
-          const Text('Symptoms', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black87)),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: symptoms.map((item) {
-              final map = item as Map<String, dynamic>;
-              return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  border: Border.all(color: Colors.grey.withValues(alpha: 0.25)),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text('${map['label']}: ${map['value']}'),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 18),
-          _buildResultSection('Key Diagnosis', keyDiagnosis),
-          const SizedBox(height: 12),
-          _buildResultSection('Internal Signs', internalSigns),
-          const SizedBox(height: 12),
-          _buildResultSection('Precautions', precautions),
-          const SizedBox(height: 18),
-          const Text('Recommendations', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black87)),
-          const SizedBox(height: 10),
-          ...recommendations.asMap().entries.map((entry) {
-            final index = entry.key + 1;
-            final item = entry.value as String;
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 22,
-                    height: 22,
-                    margin: const EdgeInsets.only(top: 2),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF2563EB).withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Center(
-                      child: Text('$index', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF2563EB))),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text(item, style: const TextStyle(color: Colors.black87))),
-                ],
-              ),
-            );
-          }),
-          const SizedBox(height: 18),
-          const Text('Medicine & Treatment', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black87)),
-          const SizedBox(height: 8),
-          Text(result['treatment'] as String, style: const TextStyle(color: Colors.black87)),
-          const SizedBox(height: 12),
-          const Text(
-            'This is an AI analysis. Please confirm with a veterinarian before final diagnosis.',
-            style: TextStyle(fontSize: 11, color: Colors.black54, fontStyle: FontStyle.italic),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildResultSection(String title, List<dynamic> items) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.grey.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.withValues(alpha: 0.18)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.black87)),
-          const SizedBox(height: 8),
-          ...items.map((item) => Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('• ', style: TextStyle(color: Colors.black87)),
-                    Expanded(child: Text(item as String, style: const TextStyle(color: Colors.black87))),
-                  ],
-                ),
-              )),
-        ],
-      ),
-    );
+  Future<void> _sendFollowUpChat(String query) async {
+    final token = ref.read(userProvider).token;
+    if (token.isEmpty || _aiResult == null) return;
+    final lang = Localizations.localeOf(context).languageCode;
+    _chatController.clear();
+    setState(() {
+      _chatMessages.add(AiChatMessage(isUser: true, text: query));
+      _isChatSending = true;
+    });
+    try {
+      final reply = await SubmitCaseHelper.sendChat(
+        token: token, query: query, language: lang, animalType: _animalType,
+        fever: _fever, appetite: _appetite, lesions: _lesions,
+        notes: _notesController.text.trim(), aiResult: _aiResult!, historyMessages: _chatMessages,
+      );
+      if (!mounted) return;
+      setState(() {
+        _isChatSending = false;
+        _chatMessages.add(AiChatMessage(isUser: false, text: reply));
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isChatSending = false);
+      _showSnack(error.toString().replaceFirst('Exception: ', ''), Colors.redAccent);
+    }
   }
 
   @override
@@ -485,146 +168,71 @@ class _SubmitCaseScreenState extends ConsumerState<SubmitCaseScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         iconTheme: const IconThemeData(color: Colors.white),
+        actions: [
+          if (_activeCaseId != null || _aiResult != null)
+            TextButton.icon(
+              onPressed: _resetForNewAnimal,
+              icon: const Icon(Icons.add_circle_outline, color: Colors.white, size: 18),
+              label: Text(l10n.newAnimalCase, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+            ),
+        ],
       ),
       body: MainBackground(
         child: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 120),
+            controller: _scrollController,
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Clinical Details Form
-                const Text('Clinical Details', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87)),
-                const SizedBox(height: 16),
-                _buildDropdown(
-                  _animalType,
-                  ['Cattle', 'Buffalo', 'Goat', 'Sheep'],
-                  (v) => setState(() => _animalType = v!),
-                  label: 'Animal Type',
+                if (_activeCaseId != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEBF2FE),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFF2563EB).withValues(alpha: 0.3)),
+                    ),
+                    child: Text('#$_activeCaseId • ${l10n.updatingExistingCase}',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF1D4ED8))),
+                  ),
+                Text(l10n.clinicalDetails, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87)),
+                const SizedBox(height: 12),
+                ClinicalFormFields(
+                  animalType: _animalType, fever: _fever, appetite: _appetite, lesions: _lesions,
+                  locationController: _locationController, notesController: _notesController,
+                  notesFocusNode: _notesFocusNode, selectedImage: _selectedImage, selectedImageBytes: _selectedImageBytes,
+                  onAnimalTypeChanged: (v) => setState(() => _animalType = v),
+                  onFeverChanged: (v) => setState(() => _fever = v),
+                  onAppetiteChanged: (v) => setState(() => _appetite = v),
+                  onLesionsChanged: (v) => setState(() => _lesions = v),
+                  onPickImage: () => SubmitCaseHelper.showImageSourceSheet(context, _pickImage),
+                  onRemoveImage: () => setState(() { _selectedImage = null; _selectedImageBytes = null; }),
                 ),
                 const SizedBox(height: 16),
-                _buildGlassTextField(controller: _locationController, labelText: 'Location'),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _buildDropdown(
-                        _fever,
-                        ['High', 'Medium', 'Low', 'None'],
-                        (v) => setState(() => _fever = v!),
-                        label: 'Fever',
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _buildDropdown(
-                        _appetite,
-                        ['Normal', 'Low', 'Very Low', 'Not Eating'],
-                        (v) => setState(() => _appetite = v!),
-                        label: 'Appetite',
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _buildDropdown(
-                        _lesions,
-                        ['Skin', 'Udder', 'Eyes', 'Legs', 'Mouth', 'None'],
-                        (v) => setState(() => _lesions = v!),
-                        label: 'Lesions',
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-
-                if (_aiResult != null) _buildAiResultCard(),
-
-                const SizedBox(height: 24),
-
-                // Selected Image Preview
-                if (_selectedImage != null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Stack(
-                      alignment: Alignment.topRight,
-                      children: [
-                        Container(
-                          height: 80,
-                          width: 80,
-                          margin: const EdgeInsets.only(bottom: 8, right: 8, top: 8),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFF2563EB).withValues(alpha: 0.3)),
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: kIsWeb && _selectedImageBytes != null
-                                ? Image.memory(_selectedImageBytes!, fit: BoxFit.cover)
-                                : Image.file(File(_selectedImage!.path), fit: BoxFit.cover),
-                          ),
-                        ),
-                        GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              _selectedImage = null;
-                              _selectedImageBytes = null;
-                            });
-                          },
-                          child: Container(
-                            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                            child: const Icon(Icons.cancel, color: Colors.red, size: 20),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                // AI Chat Bar
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.8),
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: const Color(0xFF2563EB).withValues(alpha: 0.3)),
-                  ),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.add, color: Color(0xFF2563EB)),
-                        onPressed: _showImagePicker,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextField(
-                          controller: _notesController,
-                          decoration: const InputDecoration(
-                            hintText: 'Chat with AI...',
-                            border: InputBorder.none,
-                            hintStyle: TextStyle(color: Colors.black54),
-                          ),
-                          style: const TextStyle(color: Colors.black87),
-                        ),
-                      ),
-                      _isLoading
-                          ? const Padding(
-                              padding: EdgeInsets.all(8.0),
-                              child: SizedBox(
-                                width: 24,
-                                height: 24,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              ),
-                            )
-                          : IconButton(
-                              icon: const Icon(Icons.send, color: Color(0xFF2563EB)),
-                              onPressed: _submit,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(),
-                            ),
-                    ],
+                ElevatedButton.icon(
+                  onPressed: _isLoading ? null : _submitOrUpdateCase,
+                  icon: _isLoading
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : Icon(_activeCaseId == null ? Icons.analytics_outlined : Icons.refresh, size: 20),
+                  label: Text(_activeCaseId == null ? l10n.analyzeAndSubmit : l10n.updateSymptomsReanalyze),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2563EB),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                 ),
+                if (_aiResult != null) ...[
+                  AiDiagnosisCard(result: _aiResult!, onUpdateSymptoms: _focusSymptomUpdate, onNewAnimal: _resetForNewAnimal),
+                  AiChatSection(
+                    messages: _chatMessages,
+                    chatController: _chatController,
+                    isSending: _isChatSending,
+                    onSendMessage: _sendFollowUpChat,
+                  ),
+                ],
               ],
             ),
           ),
@@ -633,5 +241,3 @@ class _SubmitCaseScreenState extends ConsumerState<SubmitCaseScreen> {
     );
   }
 }
-
-

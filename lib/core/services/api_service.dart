@@ -145,6 +145,37 @@ class ApiService {
     return _handleJson(response, 'Failed to submit case');
   }
 
+  static Future<Map<String, dynamic>> updateCase(String token, int caseId, Map<String, dynamic> payload) async {
+    final response = await http.put(
+      Uri.parse('$baseUrl/api/user/cases/$caseId'),
+      headers: authHeaders(token),
+      body: jsonEncode(payload),
+    );
+
+    return _handleJson(response, 'Failed to update case');
+  }
+
+  static Future<Map<String, dynamic>> chatWithAi(
+    String token, {
+    required String query,
+    required Map<String, dynamic> caseContext,
+    List<Map<String, String>> conversationHistory = const [],
+    String language = 'en',
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/api/ai/chat?lang=$language'),
+      headers: authHeaders(token),
+      body: jsonEncode({
+        'query': query,
+        'caseContext': caseContext,
+        'conversationHistory': conversationHistory,
+        'language': language,
+      }),
+    );
+
+    return _handleJson(response, 'Failed to chat with AI');
+  }
+
   static Future<Map<String, dynamic>> getDoctorDashboard(String token) async {
     final response = await http.get(
       Uri.parse('$baseUrl/api/doctor/dashboard'),

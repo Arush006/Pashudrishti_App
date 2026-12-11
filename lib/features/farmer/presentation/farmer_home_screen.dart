@@ -1,11 +1,11 @@
-import '../../../l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../shared/widgets/glass_container.dart';
-import '../../../shared/widgets/case_summary_card.dart';
 import '../../../core/providers/user_provider.dart';
 import '../../../core/services/api_service.dart';
+import '../../../l10n/app_localizations.dart';
+import '../../../shared/widgets/case_summary_card.dart';
+import '../../../shared/widgets/glass_container.dart';
+import 'widgets/farmer_drawer.dart';
 
 class FarmerHomeScreen extends ConsumerStatefulWidget {
   final void Function(int index)? onNavigateToTab;
@@ -19,6 +19,7 @@ class FarmerHomeScreen extends ConsumerStatefulWidget {
 class _FarmerHomeScreenState extends ConsumerState<FarmerHomeScreen> {
   bool _isLoading = true;
   Map<String, dynamic> _dashboard = {};
+  List<dynamic> _recentCases = [];
 
   @override
   void initState() {
@@ -29,18 +30,23 @@ class _FarmerHomeScreenState extends ConsumerState<FarmerHomeScreen> {
   Future<void> _loadDashboard() async {
     final token = ref.read(userProvider).token;
     if (token.isEmpty) {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
       return;
     }
 
     try {
-      final data = await ApiService.getUserDashboard(token);
+      final results = await Future.wait([
+        ApiService.getUserDashboard(token),
+        ApiService.getMyCases(token),
+      ]);
+      if (!mounted) return;
       setState(() {
-        _dashboard = data;
+        _dashboard = results[0] as Map<String, dynamic>;
+        _recentCases = (results[1] as List<dynamic>).take(2).toList();
         _isLoading = false;
       });
     } catch (_) {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -52,11 +58,11 @@ class _FarmerHomeScreenState extends ConsumerState<FarmerHomeScreen> {
     final pendingCases = (_dashboard['pendingCases'] ?? 0) as num;
     final resolvedCases = (_dashboard['resolvedCases'] ?? 0) as num;
     final nearbyDoctors = ((_dashboard['nearbyDoctors'] as List?) ?? []).length;
-    
+
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: const Text('Pashudrishti', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: const Text('Pashudrishti', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: Builder(
@@ -66,132 +72,99 @@ class _FarmerHomeScreenState extends ConsumerState<FarmerHomeScreen> {
           ),
         ),
       ),
-      drawer: Drawer(
-        backgroundColor: const Color(0xFFF3F4F6),
-        child: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                padding: EdgeInsets.zero,
-                children: [
-                  UserAccountsDrawerHeader(
-                    decoration: const BoxDecoration(color: Color(0xFF2563EB)),
-                    accountName: Text(user.fullName, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
-                    accountEmail: Text(user.email, style: const TextStyle(color: Colors.white70)),
-                    currentAccountPicture: const CircleAvatar(
-                      backgroundColor: Colors.white,
-                      child: Icon(Icons.person, color: Color(0xFF2563EB), size: 32),
-                    ),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.settings, color: Colors.black87),
-                    title: Text(l10n.settings, style: const TextStyle(color: Colors.black87)),
-                    onTap: () {
-                      context.push('/settings');
-                      Navigator.of(context).pop();
-                    },
-                  ),
-                ],
-              ),
-            ),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: const BoxDecoration(
-                border: Border(top: BorderSide(color: Colors.black12)),
-                color: Colors.white,
-              ),
-              child: InkWell(
-                onTap: () {
-                  ref.read(userProvider.notifier).updateUser(
-                    fullName: 'Guest User',
-                    email: 'guest@example.com',
-                    phone: '',
-                    role: 'Livestock Owner',
-                  );
-                  context.go('/login');
-                },
-                borderRadius: BorderRadius.circular(12),
-                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [const Icon(Icons.logout, color: Colors.red, size: 22), const SizedBox(width: 10), Text(l10n.logout, style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold, fontSize: 16))]),
-              ),
-            ),
-          ],
-        ),
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.only(left: 20, right: 20, bottom: 100),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Welcome, ${user.fullName}',
-              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Track your animal health and connect with expert veterinarians',
-              style: TextStyle(color: Colors.white70),
-            ),
-            const SizedBox(height: 24),
-            GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisSpacing: 16,
-              mainAxisSpacing: 16,
-              childAspectRatio: 1.2,
+      drawer: const FarmerDrawer(),
+      body: RefreshIndicator(
+        onRefresh: _loadDashboard,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0.0, end: 1.0),
+          duration: const Duration(milliseconds: 500),
+          curve: Curves.easeOutCubic,
+          builder: (context, value, child) => Opacity(
+            opacity: value,
+            child: Transform.translate(offset: Offset(0, 14 * (1 - value)), child: child),
+          ),
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(left: 20, right: 20, bottom: 110),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildSummaryCard('My Pets', _isLoading ? '...' : '$totalCases', Icons.favorite, Colors.pink),
-                _buildSummaryCard('Pending Cases', _isLoading ? '...' : '$pendingCases', Icons.insert_drive_file, Colors.yellow.shade800),
-                _buildSummaryCard('Resolved Cases', _isLoading ? '...' : '$resolvedCases', Icons.monitor_heart, Colors.blue),
-                _buildSummaryCard(l10n.nearbyDoctors, _isLoading ? '...' : '$nearbyDoctors', Icons.person, Colors.purple),
-              ],
-            ),
-            const SizedBox(height: 24),
-            SizedBox(
-              height: 48, // Increased height slightly to prevent cramped padding
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  _buildQuickAction('+ Submit New Case', const Color(0xFF2563EB), Colors.white, () {
-                    widget.onNavigateToTab?.call(1);
-                  }),
-                  const SizedBox(width: 12),
-                  _buildQuickAction('Find Nearby Doctors', Colors.green, Colors.white, () {
-                    widget.onNavigateToTab?.call(3);
-                  }),
-                  const SizedBox(width: 12),
-                  _buildGlassQuickAction('Upload Report'),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('My Cases', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87)),
-                TextButton(
-                  onPressed: () {},
-                  child: Text(l10n.viewAll),
+                Text(
+                  'Welcome, ${user.fullName}',
+                  style: const TextStyle(fontSize: 25, fontWeight: FontWeight.w800, color: Colors.white),
                 ),
+                const SizedBox(height: 6),
+                Text(
+                  'Track your animal health and connect with expert veterinarians',
+                  style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 13.5),
+                ),
+                const SizedBox(height: 20),
+                GridView.count(
+                  crossAxisCount: 2,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  crossAxisSpacing: 14,
+                  mainAxisSpacing: 14,
+                  childAspectRatio: 1.25,
+                  children: [
+                    _buildSummaryCard(l10n.totalCases, _isLoading ? '...' : '$totalCases', Icons.pets, const Color(0xFFEC4899)),
+                    _buildSummaryCard(l10n.pendingCases, _isLoading ? '...' : '$pendingCases', Icons.pending_actions, const Color(0xFFF59E0B)),
+                    _buildSummaryCard(l10n.resolvedCases, _isLoading ? '...' : '$resolvedCases', Icons.verified_outlined, const Color(0xFF2563EB)),
+                    _buildSummaryCard(l10n.nearbyDoctors, _isLoading ? '...' : '$nearbyDoctors', Icons.medical_services_outlined, const Color(0xFF8B5CF6)),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                SizedBox(
+                  height: 48,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      _buildQuickAction('+ ${l10n.newHealthCase}', const Color(0xFF2563EB), Colors.white, () {
+                        widget.onNavigateToTab?.call(2);
+                      }),
+                      const SizedBox(width: 10),
+                      _buildQuickAction(l10n.nearbyDoctors, Colors.green, Colors.white, () {
+                        widget.onNavigateToTab?.call(3);
+                      }),
+                      const SizedBox(width: 10),
+                      _buildGlassQuickAction(l10n.aiAssistant, () {
+                        widget.onNavigateToTab?.call(2);
+                      }),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 22),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(l10n.recentCases, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                    TextButton(onPressed: () => widget.onNavigateToTab?.call(1), child: Text(l10n.viewAll)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (_recentCases.isEmpty && !_isLoading)
+                  GlassContainer(
+                    padding: const EdgeInsets.all(20),
+                    borderRadius: BorderRadius.circular(20),
+                    child: Center(
+                      child: Text(l10n.noCasesFound, style: const TextStyle(color: Colors.black54, fontWeight: FontWeight.w500)),
+                    ),
+                  )
+                else
+                  ..._recentCases.map((item) {
+                    final map = item as Map<String, dynamic>;
+                    final created = map['created_at']?.toString() ?? '';
+                    return CaseSummaryCard(
+                      caseId: '#${map['id'] ?? 0}',
+                      date: created.isEmpty ? 'N/A' : created.split('T').first,
+                      animalAndLocation: '${map['animal_type'] ?? 'Animal'} - ${map['location'] ?? 'Unknown'}',
+                      status: (map['status'] ?? l10n.pending).toString(),
+                      diseaseStatus: (map['disease_name'] ?? 'Pending Review').toString(),
+                    );
+                  }),
               ],
             ),
-            const SizedBox(height: 12),
-            ListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: 2,
-              itemBuilder: (context, index) {
-                return CaseSummaryCard(
-                  caseId: '#${5 - index}',
-                  date: index == 0 ? 'Jun 19, 2026' : 'May 22, 2026',
-                  animalAndLocation: 'Cattle - Raipur',
-                  status: l10n.pending,
-                  diseaseStatus: 'Pending Review',
-                );
-              },
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -199,16 +172,20 @@ class _FarmerHomeScreenState extends ConsumerState<FarmerHomeScreen> {
 
   Widget _buildSummaryCard(String title, String value, IconData icon, Color iconColor) {
     return GlassContainer(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       borderRadius: BorderRadius.circular(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, color: iconColor, size: 28),
-          const SizedBox(height: 12),
-          Text(value, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.black87)),
-          Text(title, style: const TextStyle(color: Colors.black54, fontSize: 12)),
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(color: iconColor.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
+            child: Icon(icon, color: iconColor, size: 22),
+          ),
+          const Spacer(),
+          Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+          Text(title, style: const TextStyle(color: Color(0xFF64748B), fontSize: 12, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis),
         ],
       ),
     );
@@ -217,12 +194,13 @@ class _FarmerHomeScreenState extends ConsumerState<FarmerHomeScreen> {
   Widget _buildQuickAction(String title, Color bgColor, Color textColor, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(24), // More pill-shaped
+      borderRadius: BorderRadius.circular(24),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12), // Adjusted padding
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
         decoration: BoxDecoration(
           color: bgColor,
           borderRadius: BorderRadius.circular(24),
+          boxShadow: [BoxShadow(color: bgColor.withValues(alpha: 0.28), blurRadius: 10, offset: const Offset(0, 4))],
         ),
         alignment: Alignment.center,
         child: Text(title, style: TextStyle(color: textColor, fontWeight: FontWeight.bold)),
@@ -230,21 +208,15 @@ class _FarmerHomeScreenState extends ConsumerState<FarmerHomeScreen> {
     );
   }
 
-  Widget _buildGlassQuickAction(String title) {
+  Widget _buildGlassQuickAction(String title, VoidCallback onTap) {
     return InkWell(
-      onTap: () {},
+      onTap: onTap,
       borderRadius: BorderRadius.circular(24),
       child: GlassContainer(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
         borderRadius: BorderRadius.circular(24),
-        child: Center(
-          child: Text(title, style: const TextStyle(color: Colors.black87, fontWeight: FontWeight.bold)),
-        ),
+        child: Center(child: Text(title, style: const TextStyle(color: Colors.black87, fontWeight: FontWeight.bold))),
       ),
     );
   }
 }
-
-
-
-

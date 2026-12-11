@@ -225,4 +225,65 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get noRecentActivities => 'कोई हाल की गतिविधि नहीं';
+
+  @override
+  String get clinicalDetails => 'क्लिनिकल विवरण';
+
+  @override
+  String get animalType => 'पशु का प्रकार';
+
+  @override
+  String get location => 'स्थान';
+
+  @override
+  String get fever => 'बुखार';
+
+  @override
+  String get appetite => 'भूख';
+
+  @override
+  String get lesions => 'घाव / लक्षण';
+
+  @override
+  String get additionalNotes => 'अतिरिक्त लक्षण या नोट्स';
+
+  @override
+  String get attachPhoto => 'पशु की फ़ोटो जोड़ें';
+
+  @override
+  String get analyzeAndSubmit => 'जांचें और मामला दर्ज करें';
+
+  @override
+  String get updateSymptomsReanalyze => 'लक्षण अपडेट करें और पुनः जांचें';
+
+  @override
+  String get newAnimalCase => 'नया पशु';
+
+  @override
+  String get updatingExistingCase =>
+      'सक्रिय मामला (वही पशु) — ऊपर लक्षण अपडेट करें या नीचे चैट करें';
+
+  @override
+  String get aiFollowUpChat => 'AI फॉलो-अप चैट';
+
+  @override
+  String get aiChatSubtitle =>
+      'देखभाल, फैलाव, दवा सुरक्षा या नए लक्षणों के बारे में पूछें';
+
+  @override
+  String get askAiAboutDiagnosis => 'इस बीमारी के बारे में AI से पूछें...';
+
+  @override
+  String get diagnosisReadyMsg =>
+      'AI जांच तैयार है। आगे के सवालों के लिए नीचे AI से चैट करें!';
+
+  @override
+  String get caseUpdatedMsg =>
+      'उसी पशु का मामला अपडेट हुआ और AI जांच ताज़ा हुई!';
+
+  @override
+  String get updateSymptomsBtn => 'लक्षण अपडेट करें';
+
+  @override
+  String get differentAnimalBtn => 'दूसरा पशु';
 }
