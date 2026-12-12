@@ -1,21 +1,75 @@
 import { executeQuery } from '../config/database.js';
 import { uploadImageBuffer } from '../config/cloudinary.js';
+import { buildChatReply, inferSymptomsAnalysis } from '../utils/aiChatHelper.js';
 
-let extractResNetPredictions = null;
-let runResNet = null;
+const runResNet = async (imageUrl) => {
+  const workspace = process.env.ROBOFLOW_WORKSPACE;
+  const workflow = process.env.ROBOFLOW_WORKFLOW;
+  const apiKey = process.env.ROBOFLOW_API_KEY.replace('Bearer ', '');
+  const url = `https://detect.roboflow.com/pashu-drishti/1?api_key=${apiKey}&image=${encodeURIComponent(imageUrl)}`;
 
-try {
-  const aiModule = await import('../../../Pashudrishti_Ai_2.0-main/PashuDrishti_AI_Deployment_Package_V1_JS_Fetch/integration/pashudrishti_ai.js');
-  extractResNetPredictions = aiModule.extractResNetPredictions;
-  runResNet = aiModule.runResNet;
-} catch (error) {
-  console.warn('AI integration module not found. AI features will be disabled until the external model package is added.');
-  console.warn(error.message);
-}
+  const response = await fetch(url, {
+    method: 'POST'
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    console.error('Roboflow error:', errText);
+    throw new Error(`Roboflow API error: ${response.status} ${response.statusText}`);
+  }
+
+  const data = await response.json();
+  console.log('Roboflow response:', JSON.stringify(data));
+  return data;
+};
+
+const extractResNetPredictions = (rawResult) => {
+  let predictions = [];
+  
+  // Recursively search for a 'predictions' array or top-level classes
+  const walk = (obj) => {
+    if (predictions.length > 0) return;
+    if (!obj || typeof obj !== 'object') return;
+    if (Array.isArray(obj.predictions)) {
+      predictions = obj.predictions;
+      return;
+    }
+    // Some workflow outputs might be direct classification arrays inside an output key
+    if (obj.top && obj.classes) {
+       predictions = [{ class: obj.top, confidence: obj.confidence || 1.0 }];
+       return;
+    }
+    for (const key of Object.keys(obj)) {
+      walk(obj[key]);
+    }
+  };
+  walk(rawResult);
+
+  // If we couldn't find a predictions array, look for classes
+  if (predictions.length === 0) {
+     if (rawResult.output && Array.isArray(rawResult.output)) {
+        // Just take the first thing
+        if (rawResult.output[0] && rawResult.output[0].class) {
+           predictions = rawResult.output;
+        }
+     }
+  }
+
+  // Fallback
+  if (predictions.length === 0) {
+    console.warn('Could not extract predictions nicely, returning raw');
+    return [{ label: 'Unknown Disease', confidence: 0.5 }];
+  }
+
+  return predictions.map(p => ({
+    label: p.class || p.name || 'Unknown',
+    confidence: p.confidence || 0.0
+  })).sort((a, b) => b.confidence - a.confidence);
+};
 
 const ensureAiModuleAvailable = () => {
-  if (!runResNet || !extractResNetPredictions) {
-    throw new Error('AI model package is not available. Please add the external PashuDrishti AI integration folder or disable AI routes.');
+  if (!process.env.ROBOFLOW_API_KEY) {
+    throw new Error('Roboflow API key is missing from environment variables.');
   }
 };
 
@@ -91,14 +145,30 @@ const getUserPredictions = async (userId) => {
 // ===================================
 export const getChatResponse = async (req, res) => {
   try {
-    const { query, conversationHistory = [] } = req.body;
-    const language = req.query.lang || 'en';
+    const { query, caseContext = {}, conversationHistory = [] } = req.body;
+    const language = req.body.language || req.query.lang || 'en';
 
-    // Real AI integration would require OpenAI API or similar service
-    // For now, this endpoint requires proper AI service implementation
-    return res.status(501).json({ 
-      error: language === 'hi' ? 'AI चैट सेवा अभी उपलब्ध नहीं है' : 'AI Chat service is not yet available. Please contact a veterinarian.',
-      message: language === 'hi' ? 'कृपया एक पशु चिकित्सक से संपर्क करें' : 'AI service requires proper implementation'
+    if (!query || !String(query).trim()) {
+      return res.status(400).json({
+        error: language === 'hi' ? 'कृपया अपना प्रश्न लिखें' : 'Please enter a question'
+      });
+    }
+
+    const targetDisease = caseContext?.diseaseName;
+    const dbDisease = targetDisease ? await getDiseaseByName(targetDisease) : null;
+
+    const reply = buildChatReply({
+      query: String(query).trim(),
+      caseContext,
+      dbDisease,
+      language,
+      conversationHistory
+    });
+
+    return res.json({
+      success: true,
+      reply,
+      disease: targetDisease || dbDisease?.name || null
     });
   } catch (error) {
     console.error('Error in getChatResponse:', error);
@@ -199,44 +269,43 @@ export const analyzeImage = async (req, res) => {
 // ===================================
 export const predictDisease = async (req, res) => {
   try {
-    const { symptoms = [], animalType = 'cow' } = req.body;
-    const language = req.query.lang || 'en';
+    const {
+      symptoms = [],
+      animalType = 'Cattle',
+      fever = 'Medium',
+      appetite = 'Normal',
+      lesions = 'None',
+      notes = ''
+    } = req.body;
+    const language = req.body.language || req.query.lang || 'en';
 
-    if (!symptoms || symptoms.length === 0) {
-      return res.status(400).json({
-        error: language === 'hi' ? 'कृपया लक्षण प्रदान करें' : 'Please provide symptoms'
-      });
+    const symptomList = Array.isArray(symptoms) ? symptoms : [String(symptoms)];
+    const combinedNotes = [notes, ...symptomList].filter(Boolean).join(', ');
+
+    const inferred = inferSymptomsAnalysis(
+      { animalType, fever, appetite, lesions, notes: combinedNotes },
+      language
+    );
+
+    const dbMatch = await getDiseaseByName(inferred.disease);
+    if (dbMatch) {
+      inferred.treatment = dbMatch.treatment || inferred.treatment;
+      inferred.description = dbMatch.description || null;
     }
-
-    // Get all diseases from database - only return real data
-    const diseaseQuery = 'SELECT id, name, description, treatment FROM diseases WHERE treatment IS NOT NULL AND treatment != "" LIMIT 20';
-    const diseases = await executeQuery(diseaseQuery);
-
-    if (diseases.length === 0) {
-      return res.json({
-        success: true,
-        predictions: [],
-        message: language === 'hi'
-          ? 'कोई रोग डेटा उपलब्ध नहीं है। कृपया पशु चिकित्सक से संपर्क करें।'
-          : 'No disease data available. Please consult a veterinarian.',
-        note: language === 'hi' ? 'व्यक्तिगत निदान के लिए डॉक्टर से मिलें' : 'Contact a veterinarian for proper diagnosis'
-      });
-    }
-
-    const predictions = diseases.map(disease => ({
-      id: disease.id,
-      name: disease.name,
-      description: disease.description || 'No description available',
-      treatment: disease.treatment
-    }));
 
     res.json({
-      success: true,
-      predictions,
-      total: predictions.length,
+      ...inferred,
+      predictions: [
+        {
+          name: inferred.disease,
+          confidence: inferred.confidence,
+          description: inferred.description || inferred.analysis,
+          treatment: inferred.treatment
+        }
+      ],
       message: language === 'hi'
-        ? 'डेटाबेस से रोग की जानकारी'
-        : 'Disease information from database'
+        ? 'लक्षणों के आधार पर AI प्रारंभिक जांच पूर्ण'
+        : 'Symptom-based AI screening completed'
     });
   } catch (error) {
     console.error('Error in predictDisease:', error);

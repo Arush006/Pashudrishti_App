@@ -50,6 +50,8 @@ export const submitCase = async (req, res) => {
       return res.status(400).json({ error: 'All required fields must be filled' });
     }
 
+    const safeImageUrl = String(imageUrl || '').slice(0, 500);
+
     // Insert animal (without breed - will add column later)
     const animalResult = await executeQuery(
       'INSERT INTO animals (animal_type, age, weight, location) VALUES (?, ?, ?, ?)',
@@ -62,16 +64,19 @@ export const submitCase = async (req, res) => {
     const symptoms = `Fever: ${fever}, Appetite: ${appetite}, Lesions: ${lesions}`;
 
     // Insert case with AI analysis
+    const detectedDisease = aiAnalysis?.disease_name || aiAnalysis?.disease || 'Pending Review';
+    const aiConfidence = Number(aiAnalysis?.confidence) || 0;
     const caseResult = await executeQuery(
-      `INSERT INTO cases (user_id, animal_id, symptoms, image_url, notes, status, disease_name, created_at)
-       VALUES (?, ?, ?, ?, ?, "pending", ?, NOW())`,
+      `INSERT INTO cases (user_id, animal_id, symptoms, image_url, notes, status, disease_name, ai_confidence, created_at)
+       VALUES (?, ?, ?, ?, ?, "pending", ?, ?, NOW())`,
       [
-        userId, 
-        animalId, 
-        symptoms, 
-        imageUrl || 'https://via.placeholder.com/400', 
+        userId,
+        animalId,
+        symptoms,
+        safeImageUrl || 'https://via.placeholder.com/400',
         notes || null,
-        aiAnalysis?.disease_name || 'Pending Review'
+        detectedDisease,
+        Math.round(aiConfidence)
       ]
     );
 
@@ -84,6 +89,55 @@ export const submitCase = async (req, res) => {
   } catch (error) {
     console.error('Submit case error:', error);
     res.status(500).json({ success: false, error: 'Failed to submit case: ' + error.message });
+  }
+};
+
+export const updateCase = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user.id;
+    const { animalType, location, fever, appetite, lesions, notes, imageUrl, aiAnalysis } = req.body;
+
+    const existing = await executeQuery(
+      'SELECT id, animal_id, image_url, disease_name, ai_confidence FROM cases WHERE id = ? AND user_id = ? LIMIT 1',
+      [id, userId]
+    );
+
+    if (existing.length === 0) {
+      return res.status(404).json({ success: false, error: 'Case not found' });
+    }
+
+    const currentCase = existing[0];
+    if (animalType || location !== undefined) {
+      await executeQuery(
+        'UPDATE animals SET animal_type = COALESCE(?, animal_type), location = COALESCE(?, location) WHERE id = ?',
+        [animalType || null, location ?? null, currentCase.animal_id]
+      );
+    }
+
+    const symptoms = `Fever: ${fever || 'Medium'}, Appetite: ${appetite || 'Normal'}, Lesions: ${lesions || 'None'}`;
+    const safeImageUrl = imageUrl ? String(imageUrl).slice(0, 500) : currentCase.image_url;
+    const detectedDisease = aiAnalysis?.disease_name || aiAnalysis?.disease || currentCase.disease_name || 'Pending Review';
+    const aiConfidence = aiAnalysis?.confidence !== undefined
+      ? Math.round(Number(aiAnalysis.confidence) || 0)
+      : currentCase.ai_confidence;
+
+    await executeQuery(
+      `UPDATE cases
+       SET symptoms = ?, image_url = ?, notes = ?, disease_name = ?, ai_confidence = ?, updated_at = NOW()
+       WHERE id = ? AND user_id = ?`,
+      [symptoms, safeImageUrl, notes || null, detectedDisease, aiConfidence, id, userId]
+    );
+
+    res.json({
+      success: true,
+      message: 'Case updated with new symptoms and AI analysis',
+      caseId: Number(id),
+      aiAnalysis: aiAnalysis || { disease_name: detectedDisease, confidence: aiConfidence }
+    });
+  } catch (error) {
+    console.error('Update case error:', error);
+    res.status(500).json({ success: false, error: 'Failed to update case: ' + error.message });
   }
 };
 

@@ -145,6 +145,37 @@ class ApiService {
     return _handleJson(response, 'Failed to submit case');
   }
 
+  static Future<Map<String, dynamic>> updateCase(String token, int caseId, Map<String, dynamic> payload) async {
+    final response = await http.put(
+      Uri.parse('$baseUrl/api/user/cases/$caseId'),
+      headers: authHeaders(token),
+      body: jsonEncode(payload),
+    );
+
+    return _handleJson(response, 'Failed to update case');
+  }
+
+  static Future<Map<String, dynamic>> chatWithAi(
+    String token, {
+    required String query,
+    required Map<String, dynamic> caseContext,
+    List<Map<String, String>> conversationHistory = const [],
+    String language = 'en',
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/api/ai/chat?lang=$language'),
+      headers: authHeaders(token),
+      body: jsonEncode({
+        'query': query,
+        'caseContext': caseContext,
+        'conversationHistory': conversationHistory,
+        'language': language,
+      }),
+    );
+
+    return _handleJson(response, 'Failed to chat with AI');
+  }
+
   static Future<Map<String, dynamic>> getDoctorDashboard(String token) async {
     final response = await http.get(
       Uri.parse('$baseUrl/api/doctor/dashboard'),
@@ -162,6 +193,17 @@ class ApiService {
     final response = await http.get(uri, headers: authHeaders(token));
     final decoded = _handleJson(response, 'Failed to fetch doctor cases');
     return decoded is List ? decoded : (decoded['data'] is List ? decoded['data'] : const []);
+  }
+
+  static Future<Map<String, dynamic>> analyzeImage(String token, Uint8List imageBytes, String filename) async {
+    final request = http.MultipartRequest('POST', Uri.parse('$baseUrl/api/ai/analyze-image'));
+    request.headers['Authorization'] = 'Bearer $token';
+    request.files.add(http.MultipartFile.fromBytes('image', imageBytes, filename: filename));
+
+    final streamedResponse = await request.send();
+    final response = await http.Response.fromStream(streamedResponse);
+
+    return _handleJson(response, 'Failed to analyze image');
   }
 
   static Future<Map<String, dynamic>> getDiseases(String token) async {

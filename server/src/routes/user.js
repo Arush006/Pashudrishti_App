@@ -4,6 +4,7 @@ import { roleMiddleware } from '../middleware/role.js';
 import {
   getUserDashboard,
   submitCase,
+  updateCase,
   getMyCases,
   getNearbyDoctors,
   getProfile,
@@ -19,6 +20,7 @@ router.use(roleMiddleware(['user']));
 
 router.get('/dashboard', getUserDashboard);
 router.post('/cases', submitCase);
+router.put('/cases/:id', updateCase);
 router.get('/cases', getMyCases);
 router.get('/doctors', getNearbyDoctors);
 router.get('/profile', getProfile);

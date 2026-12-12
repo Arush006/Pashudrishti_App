@@ -1,11 +1,14 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
-import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../shared/widgets/main_background.dart';
-import '../../../shared/widgets/glass_container.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../../core/providers/user_provider.dart';
-import '../../../core/services/api_service.dart';
+import '../../../l10n/app_localizations.dart';
+import '../../../shared/widgets/main_background.dart';
+import 'widgets/ai_chat_section.dart';
+import 'widgets/ai_diagnosis_card.dart';
+import 'widgets/clinical_form_fields.dart';
+import 'widgets/submit_case_helper.dart';
 
 class SubmitCaseScreen extends ConsumerStatefulWidget {
   const SubmitCaseScreen({super.key});
@@ -15,273 +18,221 @@ class SubmitCaseScreen extends ConsumerStatefulWidget {
 }
 
 class _SubmitCaseScreenState extends ConsumerState<SubmitCaseScreen> {
-  final _breedController = TextEditingController();
-  final _ageController = TextEditingController();
-  final _weightController = TextEditingController();
+  final _scrollController = ScrollController();
   final _locationController = TextEditingController();
   final _notesController = TextEditingController();
+  final _chatController = TextEditingController();
+  final _notesFocusNode = FocusNode();
 
   String _animalType = 'Cattle';
-  String _fever = 'Normal';
+  String _fever = 'Medium';
   String _appetite = 'Normal';
-  String _lesions = 'No';
+  String _lesions = 'None';
+  XFile? _selectedImage;
+  Uint8List? _selectedImageBytes;
   bool _isLoading = false;
+  bool _isChatSending = false;
+  int? _activeCaseId;
+  Map<String, dynamic>? _aiResult;
+  final List<AiChatMessage> _chatMessages = [];
 
   @override
   void dispose() {
-    _breedController.dispose();
-    _ageController.dispose();
-    _weightController.dispose();
+    _scrollController.dispose();
     _locationController.dispose();
     _notesController.dispose();
+    _chatController.dispose();
+    _notesFocusNode.dispose();
     super.dispose();
   }
 
-  void _clearForm() {
-    _breedController.clear();
-    _ageController.clear();
-    _weightController.clear();
+  void _resetForNewAnimal() {
     _locationController.clear();
     _notesController.clear();
+    _chatController.clear();
     setState(() {
       _animalType = 'Cattle';
-      _fever = 'Normal';
+      _fever = 'Medium';
       _appetite = 'Normal';
-      _lesions = 'No';
+      _lesions = 'None';
+      _selectedImage = null;
+      _selectedImageBytes = null;
+      _activeCaseId = null;
+      _aiResult = null;
+      _chatMessages.clear();
+    });
+    _scrollController.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
+
+  void _focusSymptomUpdate() {
+    _scrollController.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+    _notesFocusNode.requestFocus();
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    final picked = await SubmitCaseHelper.pickImage(
+      context,
+      source,
+      onError: (msg) => _showSnack(msg, Colors.redAccent),
+    );
+    if (!mounted || picked == null) return;
+    setState(() {
+      _selectedImage = picked.file;
+      _selectedImageBytes = picked.bytes;
     });
   }
 
-  void _showImagePicker() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) => GlassContainer(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(LucideIcons.camera, color: Color(0xFF2563EB)),
-              title: const Text('Take Photo', style: TextStyle(color: Colors.black87)),
-              onTap: () => context.pop(),
-            ),
-            ListTile(
-              leading: const Icon(LucideIcons.image, color: Color(0xFF2563EB)),
-              title: const Text('Choose from Gallery', style: TextStyle(color: Colors.black87)),
-              onTap: () => context.pop(),
-            ),
-            const SizedBox(height: 24),
-          ],
-        ),
-      ),
-    );
+  void _showSnack(String message, Color color) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), backgroundColor: color));
   }
 
-  void _submit() async {
+  Future<void> _submitOrUpdateCase() async {
+    final l10n = AppLocalizations.of(context)!;
     final token = ref.read(userProvider).token;
     if (token.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please login first'), backgroundColor: Colors.redAccent),
-      );
+      _showSnack('Please login first', Colors.redAccent);
       return;
     }
-
+    final locationText = _locationController.text.trim();
+    if (locationText.isEmpty) {
+      _showSnack('Please enter animal location', Colors.orange);
+      return;
+    }
+    final isUpdate = _activeCaseId != null;
+    final lang = Localizations.localeOf(context).languageCode;
     setState(() => _isLoading = true);
 
     try {
-      final payload = {
-        'animalType': _animalType,
-        'breed': _breedController.text.trim(),
-        'age': _ageController.text.trim(),
-        'weight': _weightController.text.trim(),
-        'location': _locationController.text.trim(),
-        'fever': _fever,
-        'appetite': _appetite,
-        'lesions': _lesions,
-        'notes': _notesController.text.trim(),
-        'imageUrl': '',
-        'aiAnalysis': {'disease_name': 'Pending Review'},
-      };
-
-      await ApiService.submitCase(token, payload);
-
-      if (!mounted) return;
-      setState(() => _isLoading = false);
-      _clearForm();
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('AI Diagnostic Complete - Case sent to Doctor'), backgroundColor: Colors.green),
+      final res = await SubmitCaseHelper.submitOrUpdate(
+        token: token, activeCaseId: _activeCaseId, animalType: _animalType,
+        location: locationText, fever: _fever, appetite: _appetite, lesions: _lesions,
+        notes: _notesController.text.trim(), language: lang,
+        selectedImage: _selectedImage, selectedImageBytes: _selectedImageBytes,
       );
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _activeCaseId = res.caseId;
+        _aiResult = res.result;
+        if (isUpdate) {
+          _chatMessages.add(AiChatMessage(
+            isUser: false,
+            text: lang == 'hi'
+                ? 'नए लक्षणों के साथ जांच अपडेट हो गई है: ${res.result['diseaseName']} (${res.result['confidence']}%).'
+                : 'Case #${res.caseId} updated with new symptoms: ${res.result['diseaseName']} (${res.result['confidence']}%).',
+          ));
+        }
+      });
+      _showSnack(isUpdate ? l10n.caseUpdatedMsg : l10n.diagnosisReadyMsg, Colors.green);
     } catch (error) {
       if (!mounted) return;
       setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString().replaceFirst('Exception: ', '')), backgroundColor: Colors.redAccent),
-      );
+      _showSnack(error.toString().replaceFirst('Exception: ', ''), Colors.redAccent);
     }
   }
 
-  Widget _buildDropdown(String value, List<String> items, ValueChanged<String?> onChanged) {
-    return GlassContainer(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      borderRadius: BorderRadius.circular(16),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: value,
-          isExpanded: true,
-          dropdownColor: Colors.white.withValues(alpha: 0.95),
-          icon: const Icon(LucideIcons.chevronDown, color: Colors.black54),
-          style: const TextStyle(color: Colors.black87, fontSize: 16),
-          items: items.map((item) => DropdownMenuItem(value: item, child: Text(item))).toList(),
-          onChanged: onChanged,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildGlassTextField({
-    required TextEditingController controller,
-    required String labelText,
-    TextInputType? keyboardType,
-    int maxLines = 1,
-  }) {
-    return GlassContainer(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      borderRadius: BorderRadius.circular(16),
-      child: TextField(
-        controller: controller,
-        keyboardType: keyboardType,
-        maxLines: maxLines,
-        decoration: InputDecoration(
-          labelText: labelText,
-          alignLabelWithHint: maxLines > 1,
-          border: InputBorder.none,
-          enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none,
-          filled: false,
-        ),
-      ),
-    );
+  Future<void> _sendFollowUpChat(String query) async {
+    final token = ref.read(userProvider).token;
+    if (token.isEmpty || _aiResult == null) return;
+    final lang = Localizations.localeOf(context).languageCode;
+    _chatController.clear();
+    setState(() {
+      _chatMessages.add(AiChatMessage(isUser: true, text: query));
+      _isChatSending = true;
+    });
+    try {
+      final reply = await SubmitCaseHelper.sendChat(
+        token: token, query: query, language: lang, animalType: _animalType,
+        fever: _fever, appetite: _appetite, lesions: _lesions,
+        notes: _notesController.text.trim(), aiResult: _aiResult!, historyMessages: _chatMessages,
+      );
+      if (!mounted) return;
+      setState(() {
+        _isChatSending = false;
+        _chatMessages.add(AiChatMessage(isUser: false, text: reply));
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isChatSending = false);
+      _showSnack(error.toString().replaceFirst('Exception: ', ''), Colors.redAccent);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: AppBar(
-        title: const Text('New Health Case', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: Text(l10n.newHealthCase, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         backgroundColor: Colors.transparent,
         elevation: 0,
         iconTheme: const IconThemeData(color: Colors.white),
+        actions: [
+          if (_activeCaseId != null || _aiResult != null)
+            TextButton.icon(
+              onPressed: _resetForNewAnimal,
+              icon: const Icon(Icons.add_circle_outline, color: Colors.white, size: 18),
+              label: Text(l10n.newAnimalCase, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+            ),
+        ],
       ),
       body: MainBackground(
         child: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 120),
+            controller: _scrollController,
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Emergency Banner
-                GlassContainer(
-                  padding: const EdgeInsets.all(16),
-                  borderRadius: BorderRadius.circular(16),
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
+                if (_activeCaseId != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                     decoration: BoxDecoration(
-                      color: Colors.red.withValues(alpha: 0.1),
+                      color: const Color(0xFFEBF2FE),
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.red.withValues(alpha: 0.5)),
+                      border: Border.all(color: const Color(0xFF2563EB).withValues(alpha: 0.3)),
                     ),
-                    child: Column(
-                      children: [
-                        const Row(
-                          children: [
-                            Icon(LucideIcons.alertTriangle, color: Colors.red),
-                            SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Emergency? For life-threatening conditions, call immediately.',
-                                style: TextStyle(color: Colors.black87, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        ElevatedButton(
-                          style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
-                          onPressed: () {},
-                          child: const Text('Emergency Hotline'),
-                        ),
-                      ],
-                    ),
+                    child: Text('#$_activeCaseId • ${l10n.updatingExistingCase}',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF1D4ED8))),
                   ),
-                ),
-                const SizedBox(height: 24),
-                
-                // Image Capture Section
-                GestureDetector(
-                  onTap: _showImagePicker,
-                  child: Container(
-                    padding: const EdgeInsets.all(32),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: const Color(0xFF2563EB).withValues(alpha: 0.5), width: 1),
-                    ),
-                    child: const Column(
-                      children: [
-                        Icon(LucideIcons.camera, size: 48, color: Color(0xFF2563EB)),
-                        SizedBox(height: 16),
-                        Text('Tap to upload or take a photo', style: TextStyle(color: Colors.black87, fontWeight: FontWeight.w600)),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 24),
-                
-                // Clinical Details Form
-                const Text('Clinical Details', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87)),
-                const SizedBox(height: 16),
-                _buildDropdown(_animalType, ['Cattle', 'Buffalo', 'Goat', 'Sheep'], (v) => setState(() => _animalType = v!)),
-                const SizedBox(height: 16),
-                _buildGlassTextField(controller: _breedController, labelText: 'Breed (Optional)'),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(child: _buildGlassTextField(controller: _ageController, labelText: 'Age (Years)', keyboardType: TextInputType.number)),
-                    const SizedBox(width: 16),
-                    Expanded(child: _buildGlassTextField(controller: _weightController, labelText: 'Weight (kg)', keyboardType: TextInputType.number)),
-                  ],
+                Text(l10n.clinicalDetails, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87)),
+                const SizedBox(height: 12),
+                ClinicalFormFields(
+                  animalType: _animalType, fever: _fever, appetite: _appetite, lesions: _lesions,
+                  locationController: _locationController, notesController: _notesController,
+                  notesFocusNode: _notesFocusNode, selectedImage: _selectedImage, selectedImageBytes: _selectedImageBytes,
+                  onAnimalTypeChanged: (v) => setState(() => _animalType = v),
+                  onFeverChanged: (v) => setState(() => _fever = v),
+                  onAppetiteChanged: (v) => setState(() => _appetite = v),
+                  onLesionsChanged: (v) => setState(() => _lesions = v),
+                  onPickImage: () => SubmitCaseHelper.showImageSourceSheet(context, _pickImage),
+                  onRemoveImage: () => setState(() { _selectedImage = null; _selectedImageBytes = null; }),
                 ),
                 const SizedBox(height: 16),
-                _buildGlassTextField(controller: _locationController, labelText: 'Location'),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(child: _buildDropdown(_fever, ['High', 'Normal'], (v) => setState(() => _fever = v!))),
-                    const SizedBox(width: 8),
-                    Expanded(child: _buildDropdown(_appetite, ['Normal', 'Low'], (v) => setState(() => _appetite = v!))),
-                    const SizedBox(width: 8),
-                    Expanded(child: _buildDropdown(_lesions, ['Yes', 'No'], (v) => setState(() => _lesions = v!))),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                _buildGlassTextField(controller: _notesController, labelText: 'Additional Notes', maxLines: 3),
-                const SizedBox(height: 32),
-                
-                // Submit Button
-                ElevatedButton(
-                  onPressed: _isLoading ? null : _submit,
+                ElevatedButton.icon(
+                  onPressed: _isLoading ? null : _submitOrUpdateCase,
+                  icon: _isLoading
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : Icon(_activeCaseId == null ? Icons.analytics_outlined : Icons.refresh, size: 20),
+                  label: Text(_activeCaseId == null ? l10n.analyzeAndSubmit : l10n.updateSymptomsReanalyze),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF2563EB),
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
-                  child: _isLoading 
-                      ? const SizedBox(height: 24, width: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                      : const Text('Run AI Diagnostic', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 ),
+                if (_aiResult != null) ...[
+                  AiDiagnosisCard(result: _aiResult!, onUpdateSymptoms: _focusSymptomUpdate, onNewAnimal: _resetForNewAnimal),
+                  AiChatSection(
+                    messages: _chatMessages,
+                    chatController: _chatController,
+                    isSending: _isChatSending,
+                    onSendMessage: _sendFollowUpChat,
+                  ),
+                ],
               ],
             ),
           ),
